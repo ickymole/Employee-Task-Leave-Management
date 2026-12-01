@@ -59,6 +59,7 @@ const Notifications = () => {
       setActionLoading(true);
       setMessage("");
       await markAsRead(id);
+      window.dispatchEvent(new Event("notificationsUpdated"));
 
       setMessage("Notification marked as read");
       await fetchNotifications(pagination.currentPage);
@@ -76,6 +77,7 @@ const Notifications = () => {
       setActionLoading(true);
       setMessage("");
       await markAllAsRead();
+      window.dispatchEvent(new Event("notificationsUpdated"));
 
       setMessage("All notifications marked as read");
       await fetchNotifications(pagination.currentPage);

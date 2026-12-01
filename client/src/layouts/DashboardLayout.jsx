@@ -1,8 +1,41 @@
-import { NavLink, Outlet } from "react-router-dom";
+
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { getUnreadCount } from "../api/notificationApi";
 
 function DashboardLayout() {
   const { user, logout } = useAuth();
+  const location = useLocation();
+
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (user?.role !== "Employee") {
+      setUnreadCount(0);
+      return;
+    }
+
+    const fetchUnreadCount = async () => {
+      try {
+        const data = await getUnreadCount();
+        setUnreadCount(data.unreadCount || 0);
+      } catch (error) {
+        console.error("Failed to fetch unread notifications:", error);
+      }
+    };
+
+    fetchUnreadCount();
+
+    window.addEventListener("notificationsUpdated", fetchUnreadCount);
+
+    return () => {
+      window.removeEventListener(
+        "notificationsUpdated",
+        fetchUnreadCount
+      );
+    };
+  }, [user?.role, location.pathname]);
 
   const linkClass = ({ isActive }) =>
     `block rounded-lg px-4 py-3 ${
@@ -36,6 +69,7 @@ function DashboardLayout() {
               My Tasks
             </NavLink>
           )}
+
           {user?.role === "Employee" && (
             <NavLink to="/my-leaves" className={linkClass}>
               My Leaves
@@ -59,9 +93,18 @@ function DashboardLayout() {
               Attendance Management
             </NavLink>
           )}
+
           {user?.role === "Employee" && (
             <NavLink to="/notifications" className={linkClass}>
-              Notifications
+              <div className="flex items-center justify-between">
+                <span>Notifications</span>
+
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-red-600 px-2 py-1 text-xs font-bold text-white">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </div>
             </NavLink>
           )}
         </nav>
