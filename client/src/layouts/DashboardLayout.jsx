@@ -59,9 +59,11 @@ function DashboardLayout() {
               Attendance Management
             </NavLink>
           )}
-          <NavLink to="/notifications" className={linkClass}>
-            Notifications
-          </NavLink>
+          {user?.role === "Employee" && (
+            <NavLink to="/notifications" className={linkClass}>
+              Notifications
+            </NavLink>
+          )}
         </nav>
 
         <div className="mt-10 border-t pt-5">

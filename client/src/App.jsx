@@ -10,7 +10,7 @@ import EmployeeLeaves from "./pages/EmployeeLeaves";
 import AdminLeaves from "./pages/AdminLeaves";
 import Attendance from "./pages/Attendance";
 import AdminAttendance from "./pages/AdminAttendance";
-
+import Notifications from "./pages/Notifications";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import DashboardLayout from "./layouts/DashboardLayout";
 
@@ -36,6 +36,7 @@ function App() {
           <Route element={<ProtectedRoute allowedRoles={["Employee"]} />}>
             <Route path="/my-tasks" element={<EmployeeTasks />} />
             <Route path="/my-leaves" element={<EmployeeLeaves />} />
+            <Route path="/notifications" element={<Notifications />} />
           </Route>
 
           {/* Admin and Manager Only */}
