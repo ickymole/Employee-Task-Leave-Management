@@ -6,9 +6,7 @@ function DashboardLayout() {
 
   const linkClass = ({ isActive }) =>
     `block rounded-lg px-4 py-3 ${
-      isActive
-        ? "bg-blue-600 text-white"
-        : "text-gray-700 hover:bg-gray-200"
+      isActive ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-200"
     }`;
 
   return (
@@ -27,18 +25,40 @@ function DashboardLayout() {
             Employees
           </NavLink>
 
-          <NavLink to="/tasks" className={linkClass}>
-            Tasks
-          </NavLink>
+          {["Admin", "Manager"].includes(user?.role) && (
+            <NavLink to="/tasks" className={linkClass}>
+              Tasks
+            </NavLink>
+          )}
 
-          <NavLink to="/leaves" className={linkClass}>
-            Leaves
-          </NavLink>
+          {user?.role === "Employee" && (
+            <NavLink to="/my-tasks" className={linkClass}>
+              My Tasks
+            </NavLink>
+          )}
+          {user?.role === "Employee" && (
+            <NavLink to="/my-leaves" className={linkClass}>
+              My Leaves
+            </NavLink>
+          )}
 
-          <NavLink to="/attendance" className={linkClass}>
-            Attendance
-          </NavLink>
+          {["Admin", "Manager"].includes(user?.role) && (
+            <NavLink to="/leaves" className={linkClass}>
+              Leaves
+            </NavLink>
+          )}
 
+          {user?.role === "Employee" && (
+            <NavLink to="/attendance" className={linkClass}>
+              Attendance
+            </NavLink>
+          )}
+
+          {["Admin", "Manager"].includes(user?.role) && (
+            <NavLink to="/attendance-management" className={linkClass}>
+              Attendance Management
+            </NavLink>
+          )}
           <NavLink to="/notifications" className={linkClass}>
             Notifications
           </NavLink>
