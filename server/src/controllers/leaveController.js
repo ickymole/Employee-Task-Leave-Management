@@ -46,30 +46,34 @@ const applyLeave = async (req, res) => {
     }
 
     // Date validation
-    const parsedStartDate = new Date(startDate);
-    const parsedEndDate = new Date(endDate);
-
-    if (isNaN(parsedStartDate.getTime()) || isNaN(parsedEndDate.getTime())) {
+    if (
+      typeof startDate !== "string" ||
+      typeof endDate !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid leave date",
       });
     }
 
-    // Compare calendar dates, ignoring time
-    const start = Date.UTC(
-      parsedStartDate.getUTCFullYear(),
-      parsedStartDate.getUTCMonth(),
-      parsedStartDate.getUTCDate(),
-    );
+    const parsedStartDate = new Date(`${startDate}T00:00:00.000Z`);
+    const parsedEndDate = new Date(`${endDate}T00:00:00.000Z`);
 
-    const end = Date.UTC(
-      parsedEndDate.getUTCFullYear(),
-      parsedEndDate.getUTCMonth(),
-      parsedEndDate.getUTCDate(),
-    );
+    if (
+      Number.isNaN(parsedStartDate.getTime()) ||
+      Number.isNaN(parsedEndDate.getTime()) ||
+      parsedStartDate.toISOString().slice(0, 10) !== startDate ||
+      parsedEndDate.toISOString().slice(0, 10) !== endDate
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid leave date",
+      });
+    }
 
-    if (end < start) {
+    if (parsedEndDate < parsedStartDate) {
       return res.status(400).json({
         success: false,
         message: "End date cannot be before start date",
@@ -249,6 +253,8 @@ const getAllLeaves = async (req, res) => {
 
 // Approve or reject leave application
 const reviewLeave = async (req, res) => {
+  let session;
+
   try {
     const { status } = req.body;
     const { id } = req.params;
@@ -267,9 +273,16 @@ const reviewLeave = async (req, res) => {
       });
     }
 
-    const leave = await Leave.findById(id);
+    // Start MongoDB transaction
+    session = await mongoose.startSession();
+    session.startTransaction();
+
+    // Find leave application inside transaction
+    const leave = await Leave.findById(id).session(session);
 
     if (!leave) {
+      await session.abortTransaction();
+
       return res.status(404).json({
         success: false,
         message: "Leave application not found",
@@ -277,6 +290,8 @@ const reviewLeave = async (req, res) => {
     }
 
     if (leave.status !== "Pending") {
+      await session.abortTransaction();
+
       return res.status(400).json({
         success: false,
         message: "Only pending leave applications can be reviewed",
@@ -285,9 +300,11 @@ const reviewLeave = async (req, res) => {
 
     // Prevent an employee from reviewing their own application
     if (leave.employee) {
-      const employee = await Employee.findById(leave.employee);
+      const employee = await Employee.findById(leave.employee).session(session);
 
       if (employee && employee.user.toString() === req.user.id) {
+        await session.abortTransaction();
+
         return res.status(403).json({
           success: false,
           message: "You cannot review your own leave application",
@@ -295,34 +312,54 @@ const reviewLeave = async (req, res) => {
       }
     }
 
+    // Update leave status
     leave.status = status;
     leave.reviewedBy = req.user.id;
     leave.reviewedAt = new Date();
 
-    await leave.save();
-    // Notify employee about leave approval or rejection
-    const employee = await Employee.findById(leave.employee);
+    await leave.save({ session });
 
+    // Find employee inside transaction
+    const employee = await Employee.findById(leave.employee).session(session);
+
+    // Create notification inside the same transaction
     if (employee) {
-      await Notification.create({
-        recipient: employee.user,
-        title: `Leave ${status.toLowerCase()}`,
-        message: `Your ${leave.leaveType} leave application has been ${status.toLowerCase()}.`,
-        type: "Leave",
-        relatedId: leave._id,
-      });
+      await Notification.create(
+        [
+          {
+            recipient: employee.user,
+            title: `Leave ${status.toLowerCase()}`,
+            message: `Your ${leave.leaveType} leave application has been ${status.toLowerCase()}.`,
+            type: "Leave",
+            relatedId: leave._id,
+          },
+        ],
+        { session },
+      );
     }
 
-    res.status(200).json({
+    // Commit leave update and notification together
+    await session.commitTransaction();
+
+    return res.status(200).json({
       success: true,
       message: `Leave application ${status.toLowerCase()} successfully`,
       leave,
     });
   } catch (error) {
-    handleError(res, error);
+    if (session && session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    console.error("Review Leave Error:", error);
+
+    return handleError(res, error);
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 };
-
 module.exports = {
   applyLeave,
   getMyLeaves,

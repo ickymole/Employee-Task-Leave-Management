@@ -124,16 +124,15 @@ function Employees() {
   };
   const handleDeleteEmployee = async (employee) => {
     const confirmed = window.confirm(
-      `Are you sure you want to permanently delete ${employee.user?.name}? This will also delete their login account.`,
+      `Are you sure you want to deactivate ${employee.user?.name}? They will no longer be able to log in, but their historical records will be preserved.`,
     );
-
     if (!confirmed) return;
 
     try {
       await deleteEmployee(employee._id);
       setRefresh((prev) => prev + 1);
     } catch (err) {
-      alert(err.response?.data?.message || "Failed to delete employee");
+      alert(err.response?.data?.message || "Failed to deactivate employee");
     }
   };
 
@@ -389,7 +388,13 @@ function Employees() {
                     <td className="p-4">{employee.designation}</td>
                     <td className="p-4">{employee.phone}</td>
                     <td className="p-4">
-                      <span className="rounded-full bg-green-100 px-3 py-1 text-green-700">
+                      <span
+                        className={`rounded-full px-3 py-1 ${
+                          employee.status === "Active"
+                            ? "bg-green-100 text-green-700"
+                            : "bg-gray-100 text-gray-700"
+                        }`}
+                      >
                         {employee.status}
                       </span>
                     </td>
@@ -398,16 +403,18 @@ function Employees() {
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <button
                           onClick={() => handleEditEmployee(employee)}
-                          className="rounded-lg bg-blue-100 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-200"
+                          disabled={employee.status === "Inactive"}
+                          className="rounded-lg bg-blue-100 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Edit
                         </button>
 
                         <button
                           onClick={() => handleDeleteEmployee(employee)}
-                          className="rounded-lg bg-red-100 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-200"
+                          disabled={employee.status === "Inactive"}
+                          className="rounded-lg bg-red-100 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          Delete
+                          Deactivate
                         </button>
                       </div>
                     </td>

@@ -2,21 +2,8 @@ const Attendance = require("../models/Attendance");
 const Employee = require("../models/Employee");
 const mongoose = require("mongoose");
 const handleError = require("../utils/handleError");
+const { getISTDayStart } = require("../utils/dateUtils");
 
-// Get the start of the current calendar day in Indian Standard Time
-const getISTDayStart = (date = new Date()) => {
-  const IST_OFFSET = 330 * 60 * 1000;
-
-  const istDate = new Date(date.getTime() + IST_OFFSET);
-
-  return new Date(
-    Date.UTC(
-      istDate.getUTCFullYear(),
-      istDate.getUTCMonth(),
-      istDate.getUTCDate(),
-    ) - IST_OFFSET,
-  );
-};
 
 // Find active employee profile of logged-in user
 const getActiveEmployee = async (userId) => {
@@ -112,6 +99,14 @@ const checkOut = async (req, res) => {
     }
 
    const duration = now.getTime() - attendance.checkIn.getTime();
+
+// Prevent checkout before check-in
+if (duration < 0) {
+  return res.status(400).json({
+    success: false,
+    message: "Check-out time cannot be before check-in time",
+  });
+}
 
 const totalHours = Number(
   (duration / (1000 * 60 * 60)).toFixed(2)

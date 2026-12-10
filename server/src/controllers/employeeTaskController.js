@@ -1,6 +1,7 @@
 
 const Employee = require("../models/Employee");
 const Task = require("../models/Task");
+const handleError = require("../utils/handleError");
 
 // Get tasks assigned to the logged-in employee
 const getMyTasks = async (req, res) => {
@@ -36,13 +37,9 @@ const getMyTasks = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        return handleError(res, error);
     }
 };
-
 // Get details of a specific task assigned to employee
 const getMyTaskById = async (req, res) => {
     try {
@@ -83,10 +80,7 @@ const getMyTaskById = async (req, res) => {
         });
 
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        return handleError(res, error);
     }
 };
 
@@ -139,13 +133,9 @@ const updateMyTaskStatus = async (req, res) => {
             message: "Task status updated successfully",
             task
         });
-
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
-    }
+} catch (error) {
+    return handleError(res, error);
+}
 };
 
 module.exports = {

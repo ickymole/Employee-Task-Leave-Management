@@ -13,20 +13,21 @@ const allowedPriorities = ["Low", "Medium", "High", "Urgent"];
 
 // Allowed task statuses
 const allowedStatuses = ["Pending", "In Progress", "Completed"];
-
 // Create Task
 const createTask = async (req, res) => {
+  let session;
+
   try {
     const { title, description, assignedTo, priority, status, dueDate } =
       req.body;
 
     // Validate required fields
-    if (!title || !description || !assignedTo || !dueDate) {
-      return res.status(400).json({
+if (!title || !description || !assignedTo || !dueDate) {
+    return res.status(400).json({
         success: false,
         message: "Title, description, assignedTo and dueDate are required",
-      });
-    }
+    });
+}
 
     // Validate task priority
     if (priority !== undefined && !allowedPriorities.includes(priority)) {
@@ -43,6 +44,41 @@ const createTask = async (req, res) => {
         message: "Invalid task status",
       });
     }
+    // Validate input data types
+if (
+    typeof title !== "string" ||
+    typeof description !== "string" ||
+    typeof assignedTo !== "string"
+) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid task input data"
+    });
+}
+
+// Validate due date
+let parsedDueDate;
+
+if (dueDate !== undefined) {
+    if (
+        typeof dueDate !== "string" ||
+        !dueDate.trim()
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid due date"
+        });
+    }
+
+    parsedDueDate = new Date(dueDate);
+
+    if (Number.isNaN(parsedDueDate.getTime())) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid due date"
+        });
+    }
+}
 
     // Validate assigned employee ID
     if (!isValidObjectId(assignedTo)) {
@@ -70,25 +106,42 @@ const createTask = async (req, res) => {
       });
     }
 
-    // Create task
-    const task = await Task.create({
-      title,
-      description,
-      assignedTo,
-      createdBy: req.user.id,
-      priority: priority || "Medium",
-      status: status || "Pending",
-      dueDate,
-    });
+    // Start MongoDB transaction
+    session = await mongoose.startSession();
+    session.startTransaction();
 
-    // Create notification for assigned employee
-    await Notification.create({
-      recipient: employee.user,
-      title: "New task assigned",
-      message: `You have been assigned a new task: ${task.title}`,
-      type: "Task",
-      relatedId: task._id,
-    });
+    // Create task inside transaction
+    const [task] = await Task.create(
+      [
+        {
+          title,
+          description,
+          assignedTo,
+          createdBy: req.user.id,
+          priority: priority || "Medium",
+          status: status || "Pending",
+          dueDate,
+        },
+      ],
+      { session }
+    );
+
+    // Create notification inside the same transaction
+    await Notification.create(
+      [
+        {
+          recipient: employee.user,
+          title: "New task assigned",
+          message: `You have been assigned a new task: ${task.title}`,
+          type: "Task",
+          relatedId: task._id,
+        },
+      ],
+      { session }
+    );
+
+    // Commit both operations together
+    await session.commitTransaction();
 
     // Return task with employee details
     const populatedTask = await Task.findById(task._id)
@@ -101,16 +154,26 @@ const createTask = async (req, res) => {
       })
       .populate("createdBy", "name email");
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: "Task created successfully",
       task: populatedTask,
     });
   } catch (error) {
-    handleError(res, error);
+    // Roll back both operations if something fails
+    if (session && session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    console.error("Create Task Error:", error);
+
+    return handleError(res, error);
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 };
-
 const getAllTasks = async (req, res) => {
   try {
     const { status, priority, assignedTo } = req.query;
@@ -223,7 +286,10 @@ const getTaskById = async (req, res) => {
   }
 };
 
+// Update Task
 const updateTask = async (req, res) => {
+  let session;
+
   try {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
@@ -231,12 +297,76 @@ const updateTask = async (req, res) => {
         message: "Invalid task ID",
       });
     }
+
     const { title, description, assignedTo, priority, status, dueDate } =
       req.body;
+      // Validate title and description
+if (title !== undefined && (
+    typeof title !== "string" || !title.trim()
+)) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid task title"
+    });
+}
 
-    const task = await Task.findById(req.params.id);
+if (description !== undefined && (
+    typeof description !== "string" || !description.trim()
+)) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid task description"
+    });
+}
+
+    // Validate task priority
+    if (priority !== undefined && !allowedPriorities.includes(priority)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task priority",
+      });
+    }
+
+    // Validate task status
+    if (status !== undefined && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid task status",
+      });
+    }
+
+    // Validate due date
+    let parsedDueDate;
+
+    if (dueDate !== undefined) {
+      parsedDueDate = new Date(dueDate);
+
+      if (isNaN(parsedDueDate.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid due date",
+        });
+      }
+    }
+
+    // Validate assigned employee ID
+    if (assignedTo !== undefined && !isValidObjectId(assignedTo)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid employee ID",
+      });
+    }
+
+    // Start MongoDB transaction
+    session = await mongoose.startSession();
+    session.startTransaction();
+
+    // Find task inside transaction
+    const task = await Task.findById(req.params.id).session(session);
 
     if (!task) {
+      await session.abortTransaction();
+
       return res.status(404).json({
         success: false,
         message: "Task not found",
@@ -255,16 +385,11 @@ const updateTask = async (req, res) => {
 
     // Update assigned employee
     if (assignedTo !== undefined) {
-      if (!isValidObjectId(assignedTo)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid employee ID",
-        });
-      }
-
-      const employee = await Employee.findById(assignedTo);
+      const employee = await Employee.findById(assignedTo).session(session);
 
       if (!employee) {
+        await session.abortTransaction();
+
         return res.status(404).json({
           success: false,
           message: "Assigned employee not found",
@@ -272,6 +397,8 @@ const updateTask = async (req, res) => {
       }
 
       if (employee.status !== "Active") {
+        await session.abortTransaction();
+
         return res.status(400).json({
           success: false,
           message: "Cannot assign task to an inactive employee",
@@ -279,62 +406,50 @@ const updateTask = async (req, res) => {
       }
 
       // Check whether the assigned employee has changed
-      const isReassigned = task.assignedTo.toString() !== assignedTo.toString();
+    const isReassigned =
+    task.assignedTo?.toString() !== assignedTo.toString();
 
       task.assignedTo = assignedTo;
 
-      // Notify the new employee only when reassigned
+      // Create notification only when reassigned
       if (isReassigned) {
-        await Notification.create({
-          recipient: employee.user,
-          title: "Task reassigned to you",
-          message: `A task has been assigned to you: ${task.title}`,
-          type: "Task",
-          relatedId: task._id,
-        });
+        await Notification.create(
+          [
+            {
+              recipient: employee.user,
+              title: "Task reassigned to you",
+              message: `A task has been assigned to you: ${task.title}`,
+              type: "Task",
+              relatedId: task._id,
+            },
+          ],
+          { session }
+        );
       }
     }
 
     // Update priority
     if (priority !== undefined) {
-      if (!allowedPriorities.includes(priority)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid task priority",
-        });
-      }
-
       task.priority = priority;
     }
 
     // Update status
     if (status !== undefined) {
-      if (!allowedStatuses.includes(status)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid task status",
-        });
-      }
-
       task.status = status;
     }
 
     // Update due date
-    if (dueDate !== undefined) {
-      const parsedDueDate = new Date(dueDate);
-
-      if (isNaN(parsedDueDate.getTime())) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid due date",
-        });
-      }
-
+    if (parsedDueDate !== undefined) {
       task.dueDate = parsedDueDate;
     }
 
-    await task.save();
+    // Save task inside transaction
+    await task.save({ session });
 
+    // Commit task update and notification together
+    await session.commitTransaction();
+
+    // Return updated task with populated details
     const updatedTask = await Task.findById(task._id)
       .populate({
         path: "assignedTo",
@@ -345,44 +460,52 @@ const updateTask = async (req, res) => {
       })
       .populate("createdBy", "name email role");
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Task updated successfully",
       task: updatedTask,
     });
   } catch (error) {
-    handleError(res, error);
+    // Roll back transaction if something fails
+    if (session && session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    console.error("Update Task Error:", error);
+
+    return handleError(res, error);
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 };
-
 const deleteTask = async (req, res) => {
-  try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid task ID",
-      });
+    try {
+        if (!isValidObjectId(req.params.id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid task ID"
+            });
+        }
+
+        const task = await Task.findByIdAndDelete(req.params.id);
+
+        if (!task) {
+            return res.status(404).json({
+                success: false,
+                message: "Task not found"
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Task deleted successfully"
+        });
+    } catch (error) {
+        return handleError(res, error);
     }
-    const task = await Task.findById(req.params.id);
-
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: "Task not found",
-      });
-    }
-
-    await Task.findByIdAndDelete(req.params.id);
-
-    res.status(200).json({
-      success: true,
-      message: "Task deleted successfully",
-    });
-  } catch (error) {
-    handleError(res, error);
-  }
 };
-
 module.exports = {
   createTask,
   getAllTasks,
