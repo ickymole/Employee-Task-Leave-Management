@@ -1,8 +1,19 @@
-
 import api from "./axios";
 
 export const getEmployees = async (params = {}) => {
-  const response = await api.get("/employees", { params });
+  const cleanParams = Object.fromEntries(
+    Object.entries(params).filter(
+      ([, value]) => value !== undefined && value !== null && value !== ""
+    )
+  );
+  const response = await api.get("/employees", { params: cleanParams });
+  return response.data;
+};
+
+export const searchEmployees = async (search) => {
+  const response = await api.get("/employees/search", {
+    params: { search },
+  });
   return response.data;
 };
 

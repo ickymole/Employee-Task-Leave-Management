@@ -1,10 +1,29 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { checkIn, checkOut, getMyAttendance } from "../api/attendanceApi";
+import { formatDate, formatTime, toISTDateKey, getTodayIST } from "../utils/formatters";
 import {
-  checkIn,
-  checkOut,
-  getMyAttendance,
-} from "../api/attendanceApi";
+  Alert,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  ClockIcon,
+  EmptyState,
+  LoadingSpinner,
+  PageHeader,
+  StatCard,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+  CheckCircleIcon,
+  CalendarIcon,
+} from "../components/ui";
 
 function Attendance() {
   const [attendance, setAttendance] = useState([]);
@@ -14,246 +33,223 @@ function Attendance() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const fetchAttendance = async () => {
+  // No synchronous setState before the first await, so it is safe to call
+  // from an effect. Initial `loading` is already true.
+  const fetchAttendance = useCallback(async () => {
     try {
-      setLoading(true);
-      setError("");
-
       const response = await getMyAttendance();
       const records = response.attendance || [];
 
       setAttendance(records);
 
-      const today = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-      }).format(new Date());
-
+      const today = getTodayIST();
       const todayRecord = records.find(
-        (record) =>
-          new Intl.DateTimeFormat("en-CA", {
-            timeZone: "Asia/Kolkata",
-          }).format(new Date(record.date)) === today
+        (record) => toISTDateKey(record.date) === today
       );
 
       setTodayAttendance(todayRecord || null);
+      setError("");
     } catch (err) {
       setError(
-        err.response?.data?.message ||
-          "Failed to load attendance records."
+        err.response?.data?.message || "Failed to load attendance records."
       );
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchAttendance();
   }, []);
 
-  const handleCheckIn = async () => {
+  // Deferred to a microtask so the initial fetch never sets state synchronously
+  // inside the effect body (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchAttendance();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAttendance]);
+
+  const runAction = async (action, successMessage, failureMessage) => {
     try {
       setActionLoading(true);
       setError("");
       setMessage("");
 
-      const response = await checkIn();
+      const response = await action();
 
-      setMessage(response.message || "Check-in successful.");
+      setMessage(response.message || successMessage);
       await fetchAttendance();
     } catch (err) {
-      setError(
-        err.response?.data?.message || "Check-in failed."
-      );
+      setError(err.response?.data?.message || failureMessage);
     } finally {
       setActionLoading(false);
     }
   };
 
-  const handleCheckOut = async () => {
-    try {
-      setActionLoading(true);
-      setError("");
-      setMessage("");
+  const handleCheckIn = () =>
+    runAction(checkIn, "Check-in successful.", "Check-in failed.");
 
-      const response = await checkOut();
+  const handleCheckOut = () =>
+    runAction(checkOut, "Check-out successful.", "Check-out failed.");
 
-      setMessage(response.message || "Check-out successful.");
-      await fetchAttendance();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Check-out failed."
-      );
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const summary = useMemo(() => {
+    const counts = { Present: 0, Late: 0, Absent: 0 };
+    let hours = 0;
 
-  const formatTime = (date) => {
-    if (!date) return "-";
-
-    return new Date(date).toLocaleTimeString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
+    attendance.forEach((record) => {
+      if (counts[record.status] !== undefined) counts[record.status] += 1;
+      hours += Number(record.totalHours) || 0;
     });
-  };
 
-  const formatDate = (date) => {
-    if (!date) return "-";
+    return { ...counts, hours: Math.round(hours * 100) / 100 };
+  }, [attendance]);
 
-    return new Date(date).toLocaleDateString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  };
-
-  const statusClass = (status) => {
-    if (status === "Present") return "bg-green-100 text-green-700";
-    if (status === "Late") return "bg-yellow-100 text-yellow-700";
-    if (status === "Absent") return "bg-red-100 text-red-700";
-
-    return "bg-gray-100 text-gray-700";
-  };
+  const canCheckIn = !(actionLoading || loading || todayAttendance);
+  const canCheckOut = !(
+    actionLoading ||
+    loading ||
+    !todayAttendance ||
+    todayAttendance.checkOut
+  );
 
   return (
-    <div>
-      <h1 className="mb-2 text-2xl font-bold text-gray-800">
-        My Attendance
-      </h1>
-
-      <p className="mb-6 text-gray-600">
-        Mark your daily attendance and view your attendance history.
-      </p>
+    <div className="space-y-6">
+      <PageHeader
+        title="My Attendance"
+        description="Mark your daily attendance and view your attendance history."
+      />
 
       {message && (
-        <div className="mb-4 rounded-lg bg-green-100 p-3 text-green-700">
-          {message}
-        </div>
+        <Alert type="success" message={message} onDismiss={() => setMessage("")} />
       )}
-
       {error && (
-        <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700">
-          {error}
+        <Alert type="error" message={error} onDismiss={() => setError("")} />
+      )}
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle>Today&apos;s Attendance</CardTitle>
+              <CardDescription>{formatDate(new Date())}</CardDescription>
+            </div>
+            {todayAttendance && <StatusBadge status={todayAttendance.status} />}
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          {todayAttendance ? (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="rounded-xl bg-slate-50 p-4">
+                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                  Check In
+                </p>
+                <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+                  {formatTime(todayAttendance.checkIn)}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-4">
+                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                  Check Out
+                </p>
+                <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+                  {formatTime(todayAttendance.checkOut)}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-4">
+                <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                  Total Hours
+                </p>
+                <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+                  {todayAttendance.totalHours ?? 0} hours
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+              You have not checked in today.
+            </p>
+          )}
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button
+              variant="success"
+              onClick={handleCheckIn}
+              disabled={!canCheckIn}
+              loading={actionLoading}
+            >
+              {actionLoading ? "Processing..." : "Check In"}
+            </Button>
+
+            <Button
+              variant="primary"
+              onClick={handleCheckOut}
+              disabled={!canCheckOut}
+              loading={actionLoading}
+            >
+              {actionLoading ? "Processing..." : "Check Out"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {!loading && attendance.length > 0 && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <StatCard title="Present" value={summary.Present} icon={CheckCircleIcon} accent="emerald" />
+          <StatCard title="Late" value={summary.Late} icon={ClockIcon} accent="amber" />
+          <StatCard title="Absent" value={summary.Absent} icon={CalendarIcon} accent="rose" />
+          <StatCard title="Total Hours" value={summary.hours} icon={ClockIcon} accent="indigo" />
         </div>
       )}
 
-      <div className="mb-8 rounded-xl bg-white p-6 shadow">
-        <h2 className="mb-4 text-lg font-semibold text-gray-800">
-          Today's Attendance
-        </h2>
-
-        {todayAttendance ? (
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <p className="text-sm text-gray-500">Check In</p>
-              <p className="text-lg font-semibold">
-                {formatTime(todayAttendance.checkIn)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Check Out</p>
-              <p className="text-lg font-semibold">
-                {formatTime(todayAttendance.checkOut)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-gray-500">Total Hours</p>
-              <p className="text-lg font-semibold">
-                {todayAttendance.totalHours ?? 0} hours
-              </p>
-            </div>
-          </div>
-        ) : (
-          <p className="text-gray-500">
-            You have not checked in today.
-          </p>
-        )}
-
-        <div className="mt-6 flex flex-wrap gap-3">
-          <button
-            onClick={handleCheckIn}
-            disabled={actionLoading || loading || !!todayAttendance}
-            className="rounded-lg bg-green-600 px-5 py-2 text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {actionLoading ? "Processing..." : "Check In"}
-          </button>
-
-          <button
-            onClick={handleCheckOut}
-            disabled={
-              actionLoading ||
-              loading ||
-              !todayAttendance ||
-              !!todayAttendance.checkOut
-            }
-            className="rounded-lg bg-blue-600 px-5 py-2 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {actionLoading ? "Processing..." : "Check Out"}
-          </button>
-        </div>
-      </div>
-
-      <div className="rounded-xl bg-white p-6 shadow">
-        <h2 className="mb-4 text-lg font-semibold text-gray-800">
+      <div>
+        <h2 className="mb-3 text-base font-semibold text-slate-900">
           Attendance History
         </h2>
 
         {loading ? (
-          <p className="text-gray-500">Loading attendance...</p>
+          <Card>
+            <LoadingSpinner label="Loading attendance..." />
+          </Card>
         ) : attendance.length === 0 ? (
-          <p className="text-gray-500">
-            No attendance records found.
-          </p>
+          <EmptyState
+            icon={ClockIcon}
+            title="No attendance records found"
+            description="Your daily check-ins will appear here."
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-100 text-gray-700">
+          <TableContainer>
+            <Table>
+              <TableHead>
                 <tr>
-                  <th className="p-4">Date</th>
-                  <th className="p-4">Check In</th>
-                  <th className="p-4">Check Out</th>
-                  <th className="p-4">Total Hours</th>
-                  <th className="p-4">Status</th>
+                  <Th>Date</Th>
+                  <Th>Check In</Th>
+                  <Th>Check Out</Th>
+                  <Th>Total Hours</Th>
+                  <Th>Status</Th>
                 </tr>
-              </thead>
+              </TableHead>
 
               <tbody>
                 {attendance.map((record) => (
-                  <tr key={record._id} className="border-t">
-                    <td className="p-4">
+                  <TableRow key={record._id}>
+                    <Td className="font-medium text-slate-900">
                       {formatDate(record.date)}
-                    </td>
-
-                    <td className="p-4">
-                      {formatTime(record.checkIn)}
-                    </td>
-
-                    <td className="p-4">
-                      {formatTime(record.checkOut)}
-                    </td>
-
-                    <td className="p-4">
-                      {record.totalHours ?? 0} hours
-                    </td>
-
-                    <td className="p-4">
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass(
-                          record.status
-                        )}`}
-                      >
-                        {record.status}
-                      </span>
-                    </td>
-                  </tr>
+                    </Td>
+                    <Td className="tabular-nums">{formatTime(record.checkIn)}</Td>
+                    <Td className="tabular-nums">{formatTime(record.checkOut)}</Td>
+                    <Td className="tabular-nums">{record.totalHours ?? 0} hours</Td>
+                    <Td>
+                      <StatusBadge status={record.status} />
+                    </Td>
+                  </TableRow>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </Table>
+          </TableContainer>
         )}
       </div>
     </div>

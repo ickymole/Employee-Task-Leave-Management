@@ -1,28 +1,31 @@
-
-import { createContext, useContext, useEffect, useState } from "react";
+import { useState } from "react";
 import api from "../api/axios";
-
-const AuthContext = createContext(null);
+import { AuthContext } from "./authContext";
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => {
-    const savedUser = localStorage.getItem("user");
-    return savedUser ? JSON.parse(savedUser) : null;
+    try {
+      const savedUser = localStorage.getItem("user");
+      return savedUser ? JSON.parse(savedUser) : null;
+    } catch {
+      return null;
+    }
   });
 
- const [token, setToken] = useState(() => {
-  const savedToken = localStorage.getItem("token");
+  const [token, setToken] = useState(() => {
+    const savedToken = localStorage.getItem("token");
 
-  if (savedToken) {
-    api.defaults.headers.common.Authorization = `Bearer ${savedToken}`;
-  }
+    if (savedToken) {
+      api.defaults.headers.common.Authorization = `Bearer ${savedToken}`;
+    }
 
-  return savedToken;
-});
+    return savedToken;
+  });
 
   const login = (userData, authToken) => {
     localStorage.setItem("user", JSON.stringify(userData));
     localStorage.setItem("token", authToken);
+    api.defaults.headers.common.Authorization = `Bearer ${authToken}`;
 
     setUser(userData);
     setToken(authToken);
@@ -31,6 +34,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     localStorage.removeItem("user");
     localStorage.removeItem("token");
+    delete api.defaults.headers.common.Authorization;
 
     setUser(null);
     setToken(null);
@@ -50,5 +54,3 @@ export const AuthProvider = ({ children }) => {
     </AuthContext.Provider>
   );
 };
-
-export const useAuth = () => useContext(AuthContext);

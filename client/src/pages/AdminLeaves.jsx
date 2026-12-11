@@ -1,9 +1,56 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { getAllLeaves, reviewLeave } from "../api/leaveApi";
+import { formatDate } from "../utils/formatters";
 import {
-  getAllLeaves,
-  reviewLeave,
-} from "../api/leaveApi";
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CalendarIcon,
+  ConfirmModal,
+  EmptyState,
+  LoadingSpinner,
+  PageHeader,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+} from "../components/ui";
+
+const getEmployeeName = (leave) =>
+  leave.employee?.user?.name || leave.employee?.name || "Unknown";
+
+const getEmployeeEmail = (leave) =>
+  leave.employee?.user?.email || leave.employee?.email || "";
+
+function ReviewActions({ leave, onReview }) {
+  if (leave.status !== "Pending") {
+    return <span className="text-xs text-slate-400">Reviewed</span>;
+  }
+
+  return (
+    <div className="flex gap-2">
+      <Button
+        size="sm"
+        variant="softSuccess"
+        onClick={() => onReview(leave._id, "Approved")}
+      >
+        Approve
+      </Button>
+      <Button
+        size="sm"
+        variant="softDanger"
+        onClick={() => onReview(leave._id, "Rejected")}
+      >
+        Reject
+      </Button>
+    </div>
+  );
+}
 
 function AdminLeaves() {
   const [leaves, setLeaves] = useState([]);
@@ -12,19 +59,19 @@ function AdminLeaves() {
   const [message, setMessage] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [pendingReview, setPendingReview] = useState(null); // { id, status }
+  const [reviewing, setReviewing] = useState(false);
 
-  const fetchLeaves = async () => {
+  // No synchronous setState before the first await (safe to call from effects).
+  const fetchLeaves = useCallback(async () => {
     try {
-      setLoading(true);
-      setError("");
-
       const params = {};
-
       if (statusFilter) params.status = statusFilter;
       if (typeFilter) params.leaveType = typeFilter;
 
       const response = await getAllLeaves(params);
       setLeaves(response.leaves || []);
+      setError("");
     } catch (err) {
       setError(
         err.response?.data?.message || "Failed to load leave applications."
@@ -32,20 +79,43 @@ function AdminLeaves() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchLeaves();
   }, [statusFilter, typeFilter]);
 
-  const handleReview = async (id, status) => {
+  // Deferred to a microtask so the initial fetch never sets state synchronously
+  // inside the effect body (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchLeaves();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchLeaves]);
+
+  const handleStatusFilter = (e) => {
+    setLoading(true);
+    setStatusFilter(e.target.value);
+  };
+
+  const handleTypeFilter = (e) => {
+    setLoading(true);
+    setTypeFilter(e.target.value);
+  };
+
+  const requestReview = useCallback(
+    (id, status) => setPendingReview({ id, status }),
+    []
+  );
+
+  const confirmReview = async () => {
+    if (!pendingReview) return;
+
+    const { id, status } = pendingReview;
     const action = status === "Approved" ? "approve" : "reject";
 
-    if (!window.confirm(`Are you sure you want to ${action} this leave?`)) {
-      return;
-    }
-
     try {
+      setReviewing(true);
       setMessage("");
       setError("");
 
@@ -54,155 +124,152 @@ function AdminLeaves() {
       setMessage(response.message || `Leave ${action}d successfully.`);
       fetchLeaves();
     } catch (err) {
-      setError(
-        err.response?.data?.message || `Failed to ${action} leave.`
-      );
+      setError(err.response?.data?.message || `Failed to ${action} leave.`);
+    } finally {
+      setReviewing(false);
+      setPendingReview(null);
     }
   };
 
-  const statusClass = (status) => {
-    if (status === "Approved") return "bg-green-100 text-green-700";
-    if (status === "Rejected") return "bg-red-100 text-red-700";
-    return "bg-yellow-100 text-yellow-700";
-  };
+  const pendingAction =
+    pendingReview?.status === "Approved" ? "approve" : "reject";
 
   return (
-    <div>
-      <h1 className="mb-2 text-2xl font-bold text-gray-800">
-        Leave Management
-      </h1>
+    <div className="space-y-6">
+      <PageHeader
+        title="Leave Management"
+        description="Review and manage employee leave applications."
+        badge={<Badge tone="indigo">{leaves.length} shown</Badge>}
+        actions={
+          <>
+            <Select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={handleStatusFilter}
+              className="!w-40"
+            >
+              <option value="">All Statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </Select>
+            <Select
+              aria-label="Filter by leave type"
+              value={typeFilter}
+              onChange={handleTypeFilter}
+              className="!w-44"
+            >
+              <option value="">All Leave Types</option>
+              <option value="Casual">Casual</option>
+              <option value="Sick">Sick</option>
+              <option value="Earned">Earned</option>
+              <option value="Unpaid">Unpaid</option>
+            </Select>
+          </>
+        }
+      />
 
-      <p className="mb-6 text-gray-600">
-        Review and manage employee leave applications.
-      </p>
-
-      {message && (
-        <div className="mb-4 rounded-lg bg-green-100 p-3 text-green-700">
-          {message}
-        </div>
-      )}
-
-      {error && (
-        <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="mb-6 flex flex-wrap gap-4">
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-lg border bg-white px-4 py-2"
-        >
-          <option value="">All Statuses</option>
-          <option value="Pending">Pending</option>
-          <option value="Approved">Approved</option>
-          <option value="Rejected">Rejected</option>
-        </select>
-
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          className="rounded-lg border bg-white px-4 py-2"
-        >
-          <option value="">All Leave Types</option>
-          <option value="Casual">Casual</option>
-          <option value="Sick">Sick</option>
-          <option value="Earned">Earned</option>
-          <option value="Unpaid">Unpaid</option>
-        </select>
-      </div>
+      <Alert type="success" message={message} onDismiss={() => setMessage("")} />
+      <Alert type="error" message={error} onDismiss={() => setError("")} />
 
       {loading ? (
-        <p className="text-gray-600">Loading leave applications...</p>
+        <Card className="p-8">
+          <LoadingSpinner label="Loading leave applications..." />
+        </Card>
       ) : leaves.length === 0 ? (
-        <div className="rounded-lg bg-white p-6 text-center text-gray-500 shadow">
-          No leave applications found.
-        </div>
+        <EmptyState
+          icon={CalendarIcon}
+          title="No leave applications found"
+          description="Try changing the filters, or check back later."
+        />
       ) : (
-        <div className="overflow-x-auto rounded-lg bg-white shadow">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-gray-100 text-gray-700">
-              <tr>
-                <th className="p-4">Employee</th>
-                <th className="p-4">Leave Type</th>
-                <th className="p-4">Start Date</th>
-                <th className="p-4">End Date</th>
-                <th className="p-4">Reason</th>
-                <th className="p-4">Status</th>
-                <th className="p-4">Actions</th>
-              </tr>
-            </thead>
+        <>
+          <div className="hidden md:block">
+            <TableContainer>
+              <Table>
+                <TableHead>
+                  <tr>
+                    <Th>Employee</Th>
+                    <Th>Leave Type</Th>
+                    <Th>Start Date</Th>
+                    <Th>End Date</Th>
+                    <Th>Reason</Th>
+                    <Th>Status</Th>
+                    <Th>Actions</Th>
+                  </tr>
+                </TableHead>
+                <tbody>
+                  {leaves.map((leave) => (
+                    <TableRow key={leave._id}>
+                      <Td>
+                        <p className="font-semibold text-slate-900">
+                          {getEmployeeName(leave)}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {getEmployeeEmail(leave)}
+                        </p>
+                      </Td>
+                      <Td>{leave.leaveType}</Td>
+                      <Td className="whitespace-nowrap">
+                        {formatDate(leave.startDate)}
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        {formatDate(leave.endDate)}
+                      </Td>
+                      <Td className="max-w-xs text-slate-600">
+                        <span className="line-clamp-2">{leave.reason}</span>
+                      </Td>
+                      <Td>
+                        <StatusBadge status={leave.status} />
+                      </Td>
+                      <Td>
+                        <ReviewActions leave={leave} onReview={requestReview} />
+                      </Td>
+                    </TableRow>
+                  ))}
+                </tbody>
+              </Table>
+            </TableContainer>
+          </div>
 
-            <tbody>
-              {leaves.map((leave) => (
-                <tr key={leave._id} className="border-t">
-                  <td className="p-4">
-                    <p className="font-semibold">
-                      {leave.employee?.user?.name ||
-                        leave.employee?.name ||
-                        "Unknown"}
+          <div className="space-y-3 md:hidden">
+            {leaves.map((leave) => (
+              <Card key={leave._id} className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">
+                      {getEmployeeName(leave)}
                     </p>
-                    <p className="text-xs text-gray-500">
-                      {leave.employee?.user?.email ||
-                        leave.employee?.email ||
-                        ""}
+                    <p className="truncate text-xs text-slate-500">
+                      {getEmployeeEmail(leave)}
                     </p>
-                  </td>
-
-                  <td className="p-4">{leave.leaveType}</td>
-
-                  <td className="p-4">
-                    {new Date(leave.startDate).toLocaleDateString()}
-                  </td>
-
-                  <td className="p-4">
-                    {new Date(leave.endDate).toLocaleDateString()}
-                  </td>
-
-                  <td className="max-w-xs p-4">{leave.reason}</td>
-
-                  <td className="p-4">
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass(
-                        leave.status
-                      )}`}
-                    >
-                      {leave.status}
-                    </span>
-                  </td>
-
-                  <td className="p-4">
-                    {leave.status === "Pending" ? (
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() =>
-                            handleReview(leave._id, "Approved")
-                          }
-                          className="rounded bg-green-600 px-3 py-1 text-white hover:bg-green-700"
-                        >
-                          Approve
-                        </button>
-
-                        <button
-                          onClick={() =>
-                            handleReview(leave._id, "Rejected")
-                          }
-                          className="rounded bg-red-600 px-3 py-1 text-white hover:bg-red-700"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-gray-400">Reviewed</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                  <StatusBadge status={leave.status} />
+                </div>
+                <p className="mt-3 text-xs font-medium text-slate-600">
+                  {leave.leaveType} · {formatDate(leave.startDate)} –{" "}
+                  {formatDate(leave.endDate)}
+                </p>
+                <p className="mt-1 text-sm text-slate-600">{leave.reason}</p>
+                <div className="mt-3">
+                  <ReviewActions leave={leave} onReview={requestReview} />
+                </div>
+              </Card>
+            ))}
+          </div>
+        </>
       )}
+
+      <ConfirmModal
+        open={!!pendingReview}
+        onClose={() => setPendingReview(null)}
+        onConfirm={confirmReview}
+        loading={reviewing}
+        title={pendingAction === "approve" ? "Approve Leave" : "Reject Leave"}
+        message={`Are you sure you want to ${pendingAction} this leave?`}
+        confirmText={pendingAction === "approve" ? "Approve" : "Reject"}
+        variant={pendingAction === "approve" ? "success" : "danger"}
+      />
     </div>
   );
 }

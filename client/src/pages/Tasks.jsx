@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getTasks,
   createTask,
@@ -6,14 +6,53 @@ import {
   deleteTask,
 } from "../api/taskApi";
 import { getEmployees } from "../api/employeeApi";
+import { formatDate } from "../utils/formatters";
+import {
+  Alert,
+  Button,
+  ConfirmModal,
+  EditIcon,
+  EmptyState,
+  FormField,
+  Input,
+  LoadingSpinner,
+  Modal,
+  PageHeader,
+  Pagination,
+  PlusIcon,
+  PriorityBadge,
+  Select,
+  StatCard,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TasksIcon,
+  TrashIcon,
+  Td,
+  Textarea,
+  Th,
+} from "../components/ui";
+
+const PAGE_SIZE = 5;
+
+const EMPTY_FORM = {
+  title: "",
+  description: "",
+  assignedTo: "",
+  priority: "Medium",
+  dueDate: "",
+};
 
 function Tasks() {
   const [tasks, setTasks] = useState([]);
   const [employees, setEmployees] = useState([]);
 
-  const [loading, setLoading] = useState(true);
+  // Loading is derived: a request is in flight until the response for the
+  // current (page, reload) pair has arrived. No synchronous setState in effects.
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState("");
-  
 
   const [pagination, setPagination] = useState({
     currentPage: 1,
@@ -22,388 +61,365 @@ function Tasks() {
   });
 
   const [page, setPage] = useState(1);
+  const [reloadToken, setReloadToken] = useState(0);
   const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formData, setFormData] = useState(EMPTY_FORM);
+  const [editingTask, setEditingTask] = useState(null);
 
-const [formData, setFormData] = useState({
-  title: "",
-  description: "",
-  assignedTo: "",
-  priority: "Medium",
-  dueDate: "",
-});
+  const [taskToDelete, setTaskToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
-const [editingTask, setEditingTask] = useState(null);
+  const queryKey = `${page}|${reloadToken}`;
+  const loading = loadedKey !== queryKey;
 
-  const fetchTasks = async () => {
-  try {
-    setLoading(true);
-    setError("");
+  useEffect(() => {
+    let active = true;
 
-    const response = await getTasks({
-      page,
-      limit: 5,
-    });
+    const fetchTasks = async () => {
+      try {
+        const response = await getTasks({ page, limit: PAGE_SIZE });
+        if (!active) return;
 
-    setTasks(response.tasks || []);
-    setPagination(response.pagination);
-  } catch (err) {
-    setError(
-      err.response?.data?.message || "Failed to load tasks."
-    );
-  } finally {
-    setLoading(false);
-  }
-};
-const handleChange = (e) => {
-  const { name, value } = e.target;
-
-  setFormData((prev) => ({
-    ...prev,
-    [name]: value,
-  }));
-};
-
-const resetForm = () => {
-  setFormData({
-    title: "",
-    description: "",
-    assignedTo: "",
-    priority: "Medium",
-    dueDate: "",
-  });
-
-  setEditingTask(null);
-  setShowForm(false);
-};
-
-const handleSubmit = async (e) => {
-  e.preventDefault();
-
-  try {
-    setError("");
-
-    if (editingTask) {
-      await updateTask(editingTask._id, formData);
-    } else {
-      await createTask(formData);
-    }
-
-    resetForm();
-    fetchTasks();
-  } catch (err) {
-    setError(
-      err.response?.data?.message || "Failed to save task."
-    );
-  }
-};
-
-const handleEdit = (task) => {
-  setEditingTask(task);
-
-  setFormData({
-    title: task.title,
-    description: task.description,
-    assignedTo: task.assignedTo?._id || "",
-    priority: task.priority,
-    dueDate: task.dueDate
-      ? new Date(task.dueDate).toISOString().split("T")[0]
-      : "",
-  });
-
-  setShowForm(true);
-};
-
-const handleDelete = async (id) => {
-  const confirmed = window.confirm(
-    "Are you sure you want to delete this task?"
-  );
-
-  if (!confirmed) return;
-
-  try {
-    setError("");
-
-    await deleteTask(id);
+        setTasks(response.tasks || []);
+        setPagination(response.pagination);
+        setError("");
+      } catch (err) {
+        if (!active) return;
+        setError(err.response?.data?.message || "Failed to load tasks.");
+      } finally {
+        if (active) setLoadedKey(queryKey);
+      }
+    };
 
     fetchTasks();
-  } catch (err) {
-    setError(
-      err.response?.data?.message || "Failed to delete task."
-    );
-  }
-};
 
-useEffect(() => {
-  fetchTasks();
-}, [page]);
-useEffect(() => {
-  const fetchEmployees = async () => {
+    return () => {
+      active = false;
+    };
+  }, [page, queryKey]);
+
+  useEffect(() => {
+    let active = true;
+
+    const fetchEmployees = async () => {
+      try {
+        const response = await getEmployees({ limit: 100 });
+        if (active) setEmployees(response.employees || []);
+      } catch (err) {
+        console.error("Failed to load employees:", err);
+      }
+    };
+
+    fetchEmployees();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const reload = useCallback(() => setReloadToken((t) => t + 1), []);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const resetForm = useCallback(() => {
+    setFormData(EMPTY_FORM);
+    setEditingTask(null);
+    setShowForm(false);
+  }, []);
+
+  const openCreate = () => {
+    setFormData(EMPTY_FORM);
+    setEditingTask(null);
+    setShowForm(true);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
     try {
-      const response = await getEmployees({
-        limit: 100,
-      });
+      setSaving(true);
+      setError("");
 
-      setEmployees(response.employees || []);
+      if (editingTask) {
+        await updateTask(editingTask._id, formData);
+      } else {
+        await createTask(formData);
+      }
+
+      resetForm();
+      reload();
     } catch (err) {
-      console.error("Failed to load employees:", err);
+      setError(err.response?.data?.message || "Failed to save task.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  fetchEmployees();
-}, []);
+  const handleEdit = (task) => {
+    setEditingTask(task);
 
- return (
-  <div className="min-h-screen bg-gray-100 p-6">
-    <div className="mx-auto max-w-7xl">
+    setFormData({
+      title: task.title,
+      description: task.description,
+      assignedTo: task.assignedTo?._id || "",
+      priority: task.priority,
+      dueDate: task.dueDate
+        ? new Date(task.dueDate).toISOString().split("T")[0]
+        : "",
+    });
 
-      {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-800">
-            Task Management
-          </h1>
-          <p className="mt-1 text-gray-500">
-            Create, assign and manage employee tasks.
-          </p>
-        </div>
+    setShowForm(true);
+  };
 
-        <button
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-          className="rounded-lg bg-blue-600 px-5 py-3 font-medium text-white hover:bg-blue-700"
-        >
-          + Add Task
-        </button>
-      </div>
+  const handleConfirmDelete = async () => {
+    if (!taskToDelete) return;
 
-      {/* Error */}
+    try {
+      setDeleting(true);
+      setError("");
+
+      await deleteTask(taskToDelete._id);
+
+      setTaskToDelete(null);
+      reload();
+    } catch (err) {
+      setTaskToDelete(null);
+      setError(err.response?.data?.message || "Failed to delete task.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const employeeOptions = useMemo(
+    () =>
+      employees.map((employee) => (
+        <option key={employee._id} value={employee._id}>
+          {employee.user?.name || "Unknown"} - {employee.employeeId}
+        </option>
+      )),
+    [employees]
+  );
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Task Management"
+        description="Create, assign and manage employee tasks."
+        actions={
+          <Button onClick={openCreate}>
+            <PlusIcon />
+            Add Task
+          </Button>
+        }
+      />
+
       {error && (
-        <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700">
-          {error}
-        </div>
+        <Alert type="error" message={error} onDismiss={() => setError("")} />
       )}
 
-      {/* Add/Edit Task Form */}
-{showForm && (
-  <div className="mb-6 rounded-xl bg-white p-6 shadow-sm">
-    <h2 className="mb-5 text-xl font-bold text-gray-800">
-      {editingTask ? "Edit Task" : "Add New Task"}
-    </h2>
-
-    <form onSubmit={handleSubmit} className="space-y-4">
-
-      <div>
-        <label className="mb-1 block text-sm font-medium">
-          Task Title
-        </label>
-        <input
-          type="text"
-          name="title"
-          value={formData.title}
-          onChange={handleChange}
-          required
-          className="w-full rounded-lg border p-3"
-          placeholder="Enter task title"
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard
+          title="Total Tasks"
+          value={pagination.totalTasks ?? 0}
+          icon={TasksIcon}
+          accent="indigo"
         />
       </div>
 
-      <div>
-        <label className="mb-1 block text-sm font-medium">
-          Description
-        </label>
-        <textarea
-          name="description"
-          value={formData.description}
-          onChange={handleChange}
-          required
-          rows="3"
-          className="w-full rounded-lg border p-3"
-          placeholder="Enter task description"
-        />
-      </div>
-
-      <div>
-        <label className="mb-1 block text-sm font-medium">
-          Assign Employee
-        </label>
-        <select
-          name="assignedTo"
-          value={formData.assignedTo}
-          onChange={handleChange}
-          required
-          className="w-full rounded-lg border p-3"
-        >
-          <option value="">Select Employee</option>
-
-          {employees.map((employee) => (
-            <option key={employee._id} value={employee._id}>
-              {employee.user?.name || "Unknown"} - {employee.employeeId}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div>
-          <label className="mb-1 block text-sm font-medium">
-            Priority
-          </label>
-          <select
-            name="priority"
-            value={formData.priority}
-            onChange={handleChange}
-            className="w-full rounded-lg border p-3"
-          >
-            <option value="Low">Low</option>
-            <option value="Medium">Medium</option>
-            <option value="High">High</option>
-            <option value="Urgent">Urgent</option>
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-sm font-medium">
-            Due Date
-          </label>
-          <input
-            type="date"
-            name="dueDate"
-            value={formData.dueDate}
-            onChange={handleChange}
-            required
-            className="w-full rounded-lg border p-3"
-          />
-        </div>
-      </div>
-
-      <div className="flex gap-3 pt-2">
-        <button
-          type="submit"
-          className="rounded-lg bg-blue-600 px-5 py-3 font-medium text-white hover:bg-blue-700"
-        >
-          {editingTask ? "Update Task" : "Create Task"}
-        </button>
-
-        <button
-          type="button"
-          onClick={resetForm}
-          className="rounded-lg bg-gray-200 px-5 py-3 font-medium text-gray-700 hover:bg-gray-300"
-        >
-          Cancel
-        </button>
-      </div>
-
-    </form>
-  </div>
-)}
-
-      {/* Task count */}
-      <div className="mb-6 rounded-xl bg-white p-5 shadow-sm">
-        <p className="text-sm text-gray-500">Total Tasks</p>
-        <h2 className="mt-1 text-3xl font-bold text-gray-800">
-          {pagination.totalTasks}
-        </h2>
-      </div>
-
-      {/* Loading */}
-      {loading ? (
-        <p className="py-10 text-center text-gray-500">
-          Loading tasks...
-        </p>
+      {loading && tasks.length === 0 ? (
+        <LoadingSpinner label="Loading tasks..." />
       ) : tasks.length === 0 ? (
-        <div className="rounded-xl bg-white p-10 text-center shadow-sm">
-          <p className="text-gray-500">No tasks found.</p>
-        </div>
+        <EmptyState
+          icon={TasksIcon}
+          title="No tasks found"
+          description="Create a task and assign it to an employee to get started."
+          action={
+            <Button onClick={openCreate}>
+              <PlusIcon />
+              Add Task
+            </Button>
+          }
+        />
       ) : (
-        <div className="overflow-x-auto rounded-xl bg-white shadow-sm">
-          <table className="w-full text-left">
-            <thead className="bg-gray-50 text-sm text-gray-600">
-              <tr>
-                <th className="p-4">Title</th>
-                <th className="p-4">Assigned To</th>
-                <th className="p-4">Priority</th>
-                <th className="p-4">Status</th>
-                <th className="p-4">Due Date</th>
-                <th className="p-4">Actions</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {tasks.map((task) => (
-                <tr key={task._id} className="border-t">
-                  <td className="p-4 font-medium text-gray-800">
-                    {task.title}
-                  </td>
-
-                  <td className="p-4 text-gray-600">
-                    {task.assignedTo?.user?.name || "Unknown"}
-                  </td>
-
-                  <td className="p-4">
-                    {task.priority}
-                  </td>
-
-                  <td className="p-4">
-                    {task.status}
-                  </td>
-
-                  <td className="p-4">
-                    {new Date(task.dueDate).toLocaleDateString()}
-                  </td>
-
-                  <td className="p-4">
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleEdit(task)}
-                        className="rounded-lg bg-blue-100 px-3 py-2 text-sm text-blue-700 hover:bg-blue-200"
-                      >
-                        Edit
-                      </button>
-
-                      <button
-                        onClick={() => handleDelete(task._id)}
-                        className="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-700 hover:bg-red-200"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
+        <div className={loading ? "opacity-60 transition-opacity" : ""}>
+          <TableContainer>
+            <Table>
+              <TableHead>
+                <tr>
+                  <Th>Title</Th>
+                  <Th>Assigned To</Th>
+                  <Th>Priority</Th>
+                  <Th>Status</Th>
+                  <Th>Due Date</Th>
+                  <Th className="text-right">Actions</Th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </TableHead>
+
+              <tbody>
+                {tasks.map((task) => (
+                  <TableRow key={task._id}>
+                    <Td className="max-w-xs">
+                      <p className="truncate font-semibold text-slate-900">
+                        {task.title}
+                      </p>
+                    </Td>
+                    <Td>{task.assignedTo?.user?.name || "Unknown"}</Td>
+                    <Td>
+                      <PriorityBadge priority={task.priority} />
+                    </Td>
+                    <Td>
+                      <StatusBadge status={task.status} />
+                    </Td>
+                    <Td className="whitespace-nowrap">
+                      {formatDate(task.dueDate)}
+                    </Td>
+                    <Td>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          variant="softPrimary"
+                          size="xs"
+                          onClick={() => handleEdit(task)}
+                        >
+                          <EditIcon />
+                          Edit
+                        </Button>
+                        <Button
+                          variant="softDanger"
+                          size="xs"
+                          onClick={() => setTaskToDelete(task)}
+                        >
+                          <TrashIcon />
+                          Delete
+                        </Button>
+                      </div>
+                    </Td>
+                  </TableRow>
+                ))}
+              </tbody>
+            </Table>
+          </TableContainer>
         </div>
       )}
 
-      {/* Pagination */}
-      {!loading && pagination.totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-center gap-4">
-          <button
-            disabled={page === 1}
-            onClick={() => setPage((prev) => prev - 1)}
-            className="rounded-lg bg-white px-4 py-2 shadow disabled:opacity-40"
-          >
-            Previous
-          </button>
-
-          <span className="text-gray-600">
-            Page {pagination.currentPage} of {pagination.totalPages}
-          </span>
-
-          <button
-            disabled={page === pagination.totalPages}
-            onClick={() => setPage((prev) => prev + 1)}
-            className="rounded-lg bg-white px-4 py-2 shadow disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
+      {pagination.totalPages > 1 && (
+        <Pagination
+          currentPage={pagination.currentPage}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.totalTasks}
+          itemLabel="tasks"
+          disabled={loading}
+          onPageChange={(next) => {
+            if (next >= 1 && next <= pagination.totalPages) setPage(next);
+          }}
+        />
       )}
 
+      {/* Add / Edit Task */}
+      <Modal
+        open={showForm}
+        onClose={resetForm}
+        size="lg"
+        title={editingTask ? "Edit Task" : "Add New Task"}
+        subtitle={
+          editingTask
+            ? "Update the details of this task."
+            : "Create a task and assign it to an employee."
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={resetForm} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" form="task-form" loading={saving}>
+              {editingTask ? "Update Task" : "Create Task"}
+            </Button>
+          </>
+        }
+      >
+        <form id="task-form" onSubmit={handleSubmit} className="space-y-4">
+          <FormField label="Task Title" htmlFor="title" required>
+            <Input
+              id="title"
+              type="text"
+              name="title"
+              value={formData.title}
+              onChange={handleChange}
+              required
+              placeholder="Enter task title"
+            />
+          </FormField>
+
+          <FormField label="Description" htmlFor="description" required>
+            <Textarea
+              id="description"
+              name="description"
+              value={formData.description}
+              onChange={handleChange}
+              required
+              rows={3}
+              placeholder="Enter task description"
+            />
+          </FormField>
+
+          <FormField label="Assign Employee" htmlFor="assignedTo" required>
+            <Select
+              id="assignedTo"
+              name="assignedTo"
+              value={formData.assignedTo}
+              onChange={handleChange}
+              required
+            >
+              <option value="">Select Employee</option>
+              {employeeOptions}
+            </Select>
+          </FormField>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormField label="Priority" htmlFor="priority">
+              <Select
+                id="priority"
+                name="priority"
+                value={formData.priority}
+                onChange={handleChange}
+              >
+                <option value="Low">Low</option>
+                <option value="Medium">Medium</option>
+                <option value="High">High</option>
+                <option value="Urgent">Urgent</option>
+              </Select>
+            </FormField>
+
+            <FormField label="Due Date" htmlFor="dueDate" required>
+              <Input
+                id="dueDate"
+                type="date"
+                name="dueDate"
+                value={formData.dueDate}
+                onChange={handleChange}
+                required
+              />
+            </FormField>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={!!taskToDelete}
+        onClose={() => setTaskToDelete(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Delete Task"
+        message={`Are you sure you want to delete "${
+          taskToDelete?.title || "this task"
+        }"? This action cannot be undone.`}
+        confirmText="Delete"
+      />
     </div>
-  </div>
-);
+  );
 }
+
 export default Tasks;

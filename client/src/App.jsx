@@ -1,21 +1,27 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import Employees from "./pages/Employees";
-import Tasks from "./pages/Tasks";
-import Unauthorized from "./pages/Unauthorized";
-import EmployeeTasks from "./pages/EmployeeTasks";
-import EmployeeLeaves from "./pages/EmployeeLeaves";
-import AdminLeaves from "./pages/AdminLeaves";
-import Attendance from "./pages/Attendance";
-import AdminAttendance from "./pages/AdminAttendance";
-import Notifications from "./pages/Notifications";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import DashboardLayout from "./layouts/DashboardLayout";
+import { PageLoader } from "./components/ui";
+
+// Route-level code splitting: each page (and heavy deps such as recharts)
+// is only downloaded when first visited.
+const Login = lazy(() => import("./pages/Login"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Employees = lazy(() => import("./pages/Employees"));
+const Tasks = lazy(() => import("./pages/Tasks"));
+const Unauthorized = lazy(() => import("./pages/Unauthorized"));
+const EmployeeTasks = lazy(() => import("./pages/EmployeeTasks"));
+const EmployeeLeaves = lazy(() => import("./pages/EmployeeLeaves"));
+const AdminLeaves = lazy(() => import("./pages/AdminLeaves"));
+const Attendance = lazy(() => import("./pages/Attendance"));
+const AdminAttendance = lazy(() => import("./pages/AdminAttendance"));
+const Notifications = lazy(() => import("./pages/Notifications"));
 
 function App() {
   return (
+    <Suspense fallback={<PageLoader label="Loading..." />}>
     <Routes>
       {/* Public Routes */}
       <Route path="/login" element={<Login />} />
@@ -59,6 +65,7 @@ function App() {
       {/* Unknown Routes */}
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 

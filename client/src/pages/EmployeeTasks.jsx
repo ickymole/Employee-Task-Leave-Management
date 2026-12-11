@@ -1,9 +1,27 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { getMyTasks, updateMyTaskStatus } from "../api/employeeTaskApi";
+import { formatDate } from "../utils/formatters";
 import {
-  getMyTasks,
-  updateMyTaskStatus,
-} from "../api/employeeTaskApi";
+  Alert,
+  Badge,
+  Card,
+  CardTitle,
+  CheckSquareIcon,
+  EmptyState,
+  LoadingSpinner,
+  PageHeader,
+  PriorityBadge,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+} from "../components/ui";
+
+const STATUS_OPTIONS = ["Pending", "In Progress", "Completed"];
 
 function EmployeeTasks() {
   const [tasks, setTasks] = useState([]);
@@ -11,25 +29,30 @@ function EmployeeTasks() {
   const [error, setError] = useState("");
   const [updatingTask, setUpdatingTask] = useState(null);
 
-  const fetchTasks = async () => {
+  // No synchronous setState before the first await (safe to call from effects).
+  const fetchTasks = useCallback(async () => {
     try {
-      setLoading(true);
-      setError("");
-
       const response = await getMyTasks();
       setTasks(response.tasks || []);
+      setError("");
     } catch (err) {
-      setError(
-        err.response?.data?.message || "Failed to load your tasks"
-      );
+      setError(err.response?.data?.message || "Failed to load your tasks");
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchTasks();
   }, []);
+
+  // Deferred to a microtask so the initial fetch never sets state synchronously
+  // inside the effect body (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchTasks();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchTasks]);
 
   const handleStatusChange = async (taskId, status) => {
     try {
@@ -39,143 +62,130 @@ function EmployeeTasks() {
       await updateMyTaskStatus(taskId, status);
       await fetchTasks();
     } catch (err) {
-      setError(
-        err.response?.data?.message || "Failed to update task status"
-      );
+      setError(err.response?.data?.message || "Failed to update task status");
     } finally {
       setUpdatingTask(null);
     }
   };
 
-  const getStatusStyle = (status) => {
-    switch (status) {
-      case "Completed":
-        return "bg-green-100 text-green-700";
-      case "In Progress":
-        return "bg-blue-100 text-blue-700";
-      default:
-        return "bg-yellow-100 text-yellow-700";
-    }
-  };
-
-  const getPriorityStyle = (priority) => {
-    switch (priority) {
-      case "Urgent":
-        return "bg-red-100 text-red-700";
-      case "High":
-        return "bg-orange-100 text-orange-700";
-      case "Medium":
-        return "bg-blue-100 text-blue-700";
-      default:
-        return "bg-gray-100 text-gray-700";
-    }
-  };
-
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-800">
-          My Tasks
-        </h1>
-        <p className="mt-1 text-sm text-gray-500">
-          View your assigned tasks and update their progress.
-        </p>
-      </div>
+      <PageHeader
+        title="My Tasks"
+        description="View your assigned tasks and update their progress."
+        badge={<Badge tone="indigo">Total: {tasks.length}</Badge>}
+      />
 
-      {error && (
-        <div className="rounded-lg bg-red-100 p-3 text-sm text-red-700">
-          {error}
-        </div>
-      )}
+      <Alert type="error" message={error} onDismiss={() => setError("")} />
 
-      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-800">
-            Assigned Tasks
-          </h2>
-
-          <span className="rounded-lg bg-blue-50 px-3 py-1 text-sm font-medium text-blue-700">
-            Total: {tasks.length}
-          </span>
-        </div>
-
-        {loading ? (
-          <p className="py-8 text-center text-gray-500">
-            Loading tasks...
-          </p>
-        ) : tasks.length === 0 ? (
-          <p className="py-8 text-center text-gray-500">
-            No tasks assigned to you yet.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-50 text-gray-600">
-                <tr>
-                  <th className="p-3">Task</th>
-                  <th className="p-3">Priority</th>
-                  <th className="p-3">Due Date</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Update Status</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {tasks.map((task) => (
-                  <tr
-                    key={task._id}
-                    className="border-b border-gray-100"
-                  >
-                    <td className="p-3">
-                      <p className="font-medium text-gray-800">
-                        {task.title}
-                      </p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {task.description}
-                      </p>
-                    </td>
-
-                    <td className="p-3">
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-medium ${getPriorityStyle(task.priority)}`}
-                      >
-                        {task.priority}
-                      </span>
-                    </td>
-
-                    <td className="p-3 text-gray-600">
-                      {new Date(task.dueDate).toLocaleDateString()}
-                    </td>
-
-                    <td className="p-3">
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-medium ${getStatusStyle(task.status)}`}
-                      >
-                        {task.status}
-                      </span>
-                    </td>
-
-                    <td className="p-3">
-                      <select
-                        value={task.status}
-                        disabled={updatingTask === task._id}
-                        onChange={(e) =>
-                          handleStatusChange(task._id, e.target.value)
-                        }
-                        className="rounded-lg border border-gray-300 px-2 py-2 text-sm focus:border-blue-500 focus:outline-none disabled:opacity-50"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="In Progress">In Progress</option>
-                        <option value="Completed">Completed</option>
-                      </select>
-                    </td>
+      {loading ? (
+        <Card className="p-8">
+          <LoadingSpinner label="Loading tasks..." />
+        </Card>
+      ) : tasks.length === 0 ? (
+        <EmptyState
+          icon={CheckSquareIcon}
+          title="No tasks assigned"
+          description="No tasks assigned to you yet."
+        />
+      ) : (
+        <>
+          {/* Desktop table */}
+          <div className="hidden md:block">
+            <TableContainer>
+              <Table>
+                <TableHead>
+                  <tr>
+                    <Th>Task</Th>
+                    <Th>Priority</Th>
+                    <Th>Due Date</Th>
+                    <Th>Status</Th>
+                    <Th>Update Status</Th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </TableHead>
+                <tbody>
+                  {tasks.map((task) => (
+                    <TableRow key={task._id}>
+                      <Td className="max-w-md">
+                        <p className="font-semibold text-slate-900">
+                          {task.title}
+                        </p>
+                        {task.description && (
+                          <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">
+                            {task.description}
+                          </p>
+                        )}
+                      </Td>
+                      <Td>
+                        <PriorityBadge priority={task.priority} />
+                      </Td>
+                      <Td className="whitespace-nowrap text-slate-600">
+                        {formatDate(task.dueDate)}
+                      </Td>
+                      <Td>
+                        <StatusBadge status={task.status} />
+                      </Td>
+                      <Td>
+                        <Select
+                          aria-label={`Update status for ${task.title}`}
+                          value={task.status}
+                          disabled={updatingTask === task._id}
+                          onChange={(e) =>
+                            handleStatusChange(task._id, e.target.value)
+                          }
+                          className="!w-40 !py-2"
+                        >
+                          {STATUS_OPTIONS.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </Select>
+                      </Td>
+                    </TableRow>
+                  ))}
+                </tbody>
+              </Table>
+            </TableContainer>
           </div>
-        )}
-      </div>
+
+          {/* Mobile cards */}
+          <div className="space-y-3 md:hidden">
+            {tasks.map((task) => (
+              <Card key={task._id} className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <CardTitle className="min-w-0 break-words">
+                    {task.title}
+                  </CardTitle>
+                  <PriorityBadge priority={task.priority} />
+                </div>
+                {task.description && (
+                  <p className="mt-1 text-sm text-slate-500">
+                    {task.description}
+                  </p>
+                )}
+                <div className="mt-3 flex items-center justify-between gap-3 text-xs text-slate-500">
+                  <span>Due {formatDate(task.dueDate)}</span>
+                  <StatusBadge status={task.status} />
+                </div>
+                <Select
+                  aria-label={`Update status for ${task.title}`}
+                  value={task.status}
+                  disabled={updatingTask === task._id}
+                  onChange={(e) => handleStatusChange(task._id, e.target.value)}
+                  className="mt-3"
+                >
+                  {STATUS_OPTIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </Select>
+              </Card>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

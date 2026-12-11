@@ -1,71 +1,169 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getEmployees,
   createEmployee,
   updateEmployee,
   deleteEmployee,
 } from "../api/employeeApi";
+import { getInitials } from "../utils/formatters";
+import {
+  Alert,
+  Button,
+  ConfirmModal,
+  EditIcon,
+  EmptyState,
+  ErrorState,
+  FormField,
+  Input,
+  LoadingSpinner,
+  Modal,
+  PageHeader,
+  Pagination,
+  PlusIcon,
+  SearchIcon,
+  Select,
+  StatusBadge,
+  Table,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Td,
+  Th,
+  TrashIcon,
+  UsersIcon,
+  Badge,
+} from "../components/ui";
+
+const PAGE_LIMIT = 5;
+const SEARCH_DEBOUNCE_MS = 350;
+
+const DEPARTMENTS = [
+  "IT",
+  "Finance",
+  "Human Resources",
+  "Artificial Intelligence",
+  "Information Technology",
+];
+
+const EMPTY_FORM = {
+  name: "",
+  email: "",
+  password: "",
+  employeeId: "",
+  department: "",
+  designation: "",
+  phone: "",
+  joiningDate: "",
+};
+
+const INITIAL_PAGINATION = {
+  currentPage: 1,
+  totalPages: 1,
+  totalEmployees: 0,
+};
 
 function Employees() {
-  const [employees, setEmployees] = useState([]);
-  const [pagination, setPagination] = useState({
-    currentPage: 1,
-    totalPages: 1,
-    totalEmployees: 0,
-  });
-  const [page, setPage] = useState(1);
-  const [refresh, setRefresh] = useState(0);
+  // Filters
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [department, setDepartment] = useState("");
   const [status, setStatus] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState({
-    name: "",
-    email: "",
-    password: "",
-    employeeId: "",
-    department: "",
-    designation: "",
-    phone: "",
-    joiningDate: "",
+  const [page, setPage] = useState(1);
+  const [refresh, setRefresh] = useState(0);
+
+  // Fetched data, tagged with the request key it belongs to so that
+  // "loading" can be derived instead of set synchronously inside an effect.
+  const [result, setResult] = useState({
+    key: null,
+    employees: [],
+    pagination: INITIAL_PAGINATION,
+    error: "",
   });
+
+  // Form / modal state
+  const [showForm, setShowForm] = useState(false);
+  const [formData, setFormData] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
-  const handleCreateEmployee = async (e) => {
-    e.preventDefault();
 
-    try {
-      setSaving(true);
-      setFormError("");
+  // Deactivate confirmation
+  const [employeeToDeactivate, setEmployeeToDeactivate] = useState(null);
+  const [deactivating, setDeactivating] = useState(false);
+  const [actionError, setActionError] = useState("");
 
-      await createEmployee(formData);
+  // Debounce the search box so we don't hit the API on every keystroke.
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setDebouncedSearch(search),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [search]);
 
-      setFormData({
-        name: "",
-        email: "",
-        password: "",
-        employeeId: "",
-        department: "",
-        designation: "",
-        phone: "",
-        joiningDate: "",
-      });
+  const requestKey = `${debouncedSearch}|${department}|${status}|${page}|${refresh}`;
+  const loading = result.key !== requestKey;
 
-      setShowForm(false);
-      setSearch("");
-      setDepartment("");
-      setStatus("");
-      setPage(1);
-      setRefresh((prev) => prev + 1);
-    } catch (err) {
-      setFormError(err.response?.data?.message || "Failed to create employee");
-    } finally {
-      setSaving(false);
-    }
+  useEffect(() => {
+    let active = true;
+
+    const fetchEmployees = async () => {
+      try {
+        const data = await getEmployees({
+          search: debouncedSearch,
+          department,
+          status,
+          page,
+          limit: PAGE_LIMIT,
+        });
+
+        if (!active) return;
+        setResult({
+          key: requestKey,
+          employees: data.employees || [],
+          pagination: data.pagination || INITIAL_PAGINATION,
+          error: "",
+        });
+      } catch (err) {
+        if (!active) return;
+        setResult({
+          key: requestKey,
+          employees: [],
+          pagination: INITIAL_PAGINATION,
+          error: err.response?.data?.message || "Failed to fetch employees",
+        });
+      }
+    };
+
+    fetchEmployees();
+
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, department, status, page, requestKey]);
+
+  const { employees, pagination, error } = result;
+
+  const handleFieldChange = useCallback((field) => (e) => {
+    const value = e.target.value;
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  }, []);
+
+  const closeForm = useCallback(() => {
+    if (saving) return;
+    setShowForm(false);
+    setEditingEmployee(null);
+    setFormError("");
+    setFormData(EMPTY_FORM);
+  }, [saving]);
+
+  const openCreateForm = () => {
+    setEditingEmployee(null);
+    setFormError("");
+    setFormData(EMPTY_FORM);
+    setShowForm(true);
   };
+
   const handleEditEmployee = (employee) => {
     setEditingEmployee(employee);
 
@@ -85,9 +183,30 @@ function Employees() {
     setShowForm(true);
     setFormError("");
   };
-  const handleUpdateEmployee = async (e) => {
-    e.preventDefault();
 
+  const handleCreateEmployee = async () => {
+    try {
+      setSaving(true);
+      setFormError("");
+
+      await createEmployee(formData);
+
+      setFormData(EMPTY_FORM);
+      setShowForm(false);
+      setSearch("");
+      setDebouncedSearch("");
+      setDepartment("");
+      setStatus("");
+      setPage(1);
+      setRefresh((prev) => prev + 1);
+    } catch (err) {
+      setFormError(err.response?.data?.message || "Failed to create employee");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateEmployee = async () => {
     try {
       setSaving(true);
       setFormError("");
@@ -103,18 +222,7 @@ function Employees() {
       setEditingEmployee(null);
       setShowForm(false);
       setFormError("");
-
-      setFormData({
-        name: "",
-        email: "",
-        password: "",
-        employeeId: "",
-        department: "",
-        designation: "",
-        phone: "",
-        joiningDate: "",
-      });
-
+      setFormData(EMPTY_FORM);
       setRefresh((prev) => prev + 1);
     } catch (err) {
       setFormError(err.response?.data?.message || "Failed to update employee");
@@ -122,342 +230,391 @@ function Employees() {
       setSaving(false);
     }
   };
-  const handleDeleteEmployee = async (employee) => {
-    const confirmed = window.confirm(
-      `Are you sure you want to deactivate ${employee.user?.name}? They will no longer be able to log in, but their historical records will be preserved.`,
-    );
-    if (!confirmed) return;
 
-    try {
-      await deleteEmployee(employee._id);
-      setRefresh((prev) => prev + 1);
-    } catch (err) {
-      alert(err.response?.data?.message || "Failed to deactivate employee");
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (editingEmployee) {
+      handleUpdateEmployee();
+    } else {
+      handleCreateEmployee();
     }
   };
 
-  useEffect(() => {
-    const fetchEmployees = async () => {
-      try {
-        setLoading(true);
-        setError("");
+  const handleConfirmDeactivate = async () => {
+    if (!employeeToDeactivate) return;
 
-        const data = await getEmployees({
-          search,
-          department,
-          status,
-          page,
-          limit: 5,
-        });
+    try {
+      setDeactivating(true);
+      setActionError("");
+      await deleteEmployee(employeeToDeactivate._id);
+      setEmployeeToDeactivate(null);
+      setRefresh((prev) => prev + 1);
+    } catch (err) {
+      setEmployeeToDeactivate(null);
+      setActionError(
+        err.response?.data?.message || "Failed to deactivate employee",
+      );
+    } finally {
+      setDeactivating(false);
+    }
+  };
 
-        setEmployees(data.employees);
-        setPagination(data.pagination);
-      } catch (err) {
-        setError(err.response?.data?.message || "Failed to fetch employees");
-      } finally {
-        setLoading(false);
-      }
-    };
+  const hasFilters = Boolean(search || department || status);
 
-    fetchEmployees();
-  }, [search, department, status, page, refresh]);
+  const clearFilters = () => {
+    setSearch("");
+    setDebouncedSearch("");
+    setDepartment("");
+    setStatus("");
+    setPage(1);
+  };
+
+  const formFooter = useMemo(
+    () => (
+      <>
+        <Button variant="outline" onClick={closeForm} disabled={saving}>
+          Cancel
+        </Button>
+        <Button type="submit" form="employee-form" loading={saving}>
+          {saving
+            ? "Saving..."
+            : editingEmployee
+              ? "Update Employee"
+              : "Create Employee"}
+        </Button>
+      </>
+    ),
+    [closeForm, saving, editingEmployee],
+  );
 
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-800">
-          Employee Management
-        </h1>
+    <div className="space-y-6">
+      <PageHeader
+        title="Employee Management"
+        description="Create, update and deactivate employee records."
+        badge={
+          !loading && !error ? (
+            <Badge tone="indigo">{pagination.totalEmployees} total</Badge>
+          ) : null
+        }
+        actions={
+          <Button onClick={openCreateForm}>
+            <PlusIcon />
+            Add Employee
+          </Button>
+        }
+      />
 
-        <button
-          onClick={() => {
-            setShowForm(!showForm);
-            setEditingEmployee(null);
-            setFormError("");
-
-            setFormData({
-              name: "",
-              email: "",
-              password: "",
-              employeeId: "",
-              department: "",
-              designation: "",
-              phone: "",
-              joiningDate: "",
-            });
-          }}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"
-        >
-          {showForm ? "Cancel" : "+ Add Employee"}
-        </button>
-      </div>
-
-      {showForm && (
-        <div className="mb-6 rounded-xl bg-white p-6 shadow">
-          <h2 className="mb-4 text-lg font-semibold text-gray-800">
-            {editingEmployee ? "Edit Employee" : "Add New Employee"}
-          </h2>
-
-          {formError && (
-            <p className="mb-4 text-sm text-red-600">{formError}</p>
-          )}
-
-          <form
-            onSubmit={
-              editingEmployee ? handleUpdateEmployee : handleCreateEmployee
-            }
-          >
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <input
-                type="text"
-                placeholder="Full Name"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-                required
-                className="rounded-lg border p-3"
-              />
-
-              <input
-                type="email"
-                placeholder="Email"
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData({ ...formData, email: e.target.value })
-                }
-                disabled={!!editingEmployee}
-                required
-                className="rounded-lg border p-3"
-              />
-
-              {!editingEmployee && (
-                <input
-                  type="password"
-                  placeholder="Temporary Password"
-                  value={formData.password}
-                  onChange={(e) =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  required
-                  className="rounded-lg border p-3"
-                />
-              )}
-
-              <input
-                type="text"
-                placeholder="Employee ID (e.g. EMP008)"
-                value={formData.employeeId}
-                onChange={(e) =>
-                  setFormData({ ...formData, employeeId: e.target.value })
-                }
-                disabled={!!editingEmployee}
-                required
-                className="rounded-lg border p-3"
-              />
-
-              <input
-                type="text"
-                placeholder="Department"
-                value={formData.department}
-                onChange={(e) =>
-                  setFormData({ ...formData, department: e.target.value })
-                }
-                required
-                className="rounded-lg border p-3"
-              />
-
-              <input
-                type="text"
-                placeholder="Designation"
-                value={formData.designation}
-                onChange={(e) =>
-                  setFormData({ ...formData, designation: e.target.value })
-                }
-                required
-                className="rounded-lg border p-3"
-              />
-
-              <input
-                type="tel"
-                placeholder="Phone Number"
-                value={formData.phone}
-                onChange={(e) =>
-                  setFormData({ ...formData, phone: e.target.value })
-                }
-                required
-                className="rounded-lg border p-3"
-              />
-
-              <input
-                type="date"
-                value={formData.joiningDate}
-                onChange={(e) =>
-                  setFormData({ ...formData, joiningDate: e.target.value })
-                }
-                required
-                className="rounded-lg border p-3"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="mt-5 rounded-lg bg-green-600 px-5 py-2 text-white hover:bg-green-700 disabled:opacity-50"
-            >
-              {saving
-                ? "Saving..."
-                : editingEmployee
-                  ? "Update Employee"
-                  : "Create Employee"}
-            </button>
-          </form>
-        </div>
+      {actionError && (
+        <Alert
+          type="error"
+          message={actionError}
+          onDismiss={() => setActionError("")}
+        />
       )}
 
-      <div className="mb-6 flex flex-wrap gap-4">
-        <input
-          type="text"
-          placeholder="Search by name, email or employee ID..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-          className="w-full max-w-md rounded-lg border border-gray-300 bg-white px-4 py-3 outline-none focus:border-blue-500"
-        />
+      {/* Filters */}
+      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:grid-cols-2 lg:grid-cols-[1fr_220px_180px_auto]">
+        <div className="relative">
+          <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-slate-400">
+            <SearchIcon />
+          </span>
+          <Input
+            type="text"
+            placeholder="Search by name, email or employee ID..."
+            aria-label="Search employees"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="pl-10"
+          />
+        </div>
 
-        <select
+        <Select
+          aria-label="Filter by department"
           value={department}
           onChange={(e) => {
             setDepartment(e.target.value);
             setPage(1);
           }}
-          className="rounded-lg border border-gray-300 bg-white px-4 py-3"
         >
           <option value="">All Departments</option>
-          <option value="IT">IT</option>
-          <option value="Finance">Finance</option>
-          <option value="Human Resources">Human Resources</option>
-          <option value="Artificial Intelligence">
-            Artificial Intelligence
-          </option>
-          <option value="Information Technology">Information Technology</option>
-        </select>
+          {DEPARTMENTS.map((dept) => (
+            <option key={dept} value={dept}>
+              {dept}
+            </option>
+          ))}
+        </Select>
 
-        <select
+        <Select
+          aria-label="Filter by status"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value);
             setPage(1);
           }}
-          className="rounded-lg border border-gray-300 bg-white px-4 py-3"
         >
           <option value="">All Statuses</option>
           <option value="Active">Active</option>
           <option value="Inactive">Inactive</option>
-        </select>
+        </Select>
+
+        <Button
+          variant="ghost"
+          onClick={clearFilters}
+          disabled={!hasFilters}
+          className="sm:col-span-2 lg:col-span-1"
+        >
+          Clear
+        </Button>
       </div>
 
-      {loading && <p className="p-4 text-gray-600">Loading employees...</p>}
-      {error && <p className="p-4 text-red-600">{error}</p>}
-
-      {!loading && !error && (
-        <>
-          <div className="overflow-x-auto rounded-xl bg-white shadow">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-100 text-gray-700">
+      {/* Content */}
+      {loading && employees.length === 0 && !error ? (
+        <LoadingSpinner label="Loading employees..." className="rounded-2xl border border-slate-200/80 bg-white" />
+      ) : error ? (
+        <ErrorState
+          title="Unable to load employees"
+          message={error}
+          onRetry={() => setRefresh((prev) => prev + 1)}
+        />
+      ) : employees.length === 0 ? (
+        <EmptyState
+          icon={UsersIcon}
+          title="No employees found"
+          description={
+            hasFilters
+              ? "No employees match your current search or filters."
+              : "Add your first employee to get started."
+          }
+          action={
+            hasFilters ? (
+              <Button variant="outline" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : (
+              <Button onClick={openCreateForm}>
+                <PlusIcon />
+                Add Employee
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div
+          className={`space-y-4 transition-opacity ${
+            loading ? "pointer-events-none opacity-60" : ""
+          }`}
+        >
+          <TableContainer>
+            <Table>
+              <TableHead>
                 <tr>
-                  <th className="p-4">Name</th>
-                  <th className="p-4">Employee ID</th>
-                  <th className="p-4">Email</th>
-                  <th className="p-4">Department</th>
-                  <th className="p-4">Designation</th>
-                  <th className="p-4">Phone</th>
-                  <th className="p-4">Status</th>
-                  <th className="p-4">Actions</th>
+                  <Th>Employee</Th>
+                  <Th>Employee ID</Th>
+                  <Th>Department</Th>
+                  <Th>Designation</Th>
+                  <Th>Phone</Th>
+                  <Th>Status</Th>
+                  <Th className="text-right">Actions</Th>
                 </tr>
-              </thead>
+              </TableHead>
               <tbody>
-                {employees.map((employee) => (
-                  <tr key={employee._id} className="border-t">
-                    <td className="p-4">{employee.user?.name}</td>
-                    <td className="p-4">{employee.employeeId}</td>
-                    <td className="p-4">{employee.user?.email}</td>
-                    <td className="p-4">{employee.department}</td>
-                    <td className="p-4">{employee.designation}</td>
-                    <td className="p-4">{employee.phone}</td>
-                    <td className="p-4">
-                      <span
-                        className={`rounded-full px-3 py-1 ${
-                          employee.status === "Active"
-                            ? "bg-green-100 text-green-700"
-                            : "bg-gray-100 text-gray-700"
-                        }`}
-                      >
-                        {employee.status}
-                      </span>
-                    </td>
-
-                    <td className="p-4">
-                      <div className="flex items-center gap-2 whitespace-nowrap">
-                        <button
-                          onClick={() => handleEditEmployee(employee)}
-                          disabled={employee.status === "Inactive"}
-                          className="rounded-lg bg-blue-100 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          onClick={() => handleDeleteEmployee(employee)}
-                          disabled={employee.status === "Inactive"}
-                          className="rounded-lg bg-red-100 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Deactivate
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {employees.map((employee) => {
+                  const inactive = employee.status === "Inactive";
+                  return (
+                    <TableRow key={employee._id}>
+                      <Td>
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 text-xs font-bold text-white">
+                            {getInitials(employee.user?.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">
+                              {employee.user?.name}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">
+                              {employee.user?.email}
+                            </p>
+                          </div>
+                        </div>
+                      </Td>
+                      <Td className="font-mono text-xs whitespace-nowrap">
+                        {employee.employeeId}
+                      </Td>
+                      <Td>{employee.department}</Td>
+                      <Td>{employee.designation}</Td>
+                      <Td className="whitespace-nowrap">{employee.phone}</Td>
+                      <Td>
+                        <StatusBadge status={employee.status} />
+                      </Td>
+                      <Td>
+                        <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                          <Button
+                            variant="softPrimary"
+                            size="sm"
+                            onClick={() => handleEditEmployee(employee)}
+                            disabled={inactive}
+                          >
+                            <EditIcon />
+                            Edit
+                          </Button>
+                          <Button
+                            variant="softDanger"
+                            size="sm"
+                            onClick={() => setEmployeeToDeactivate(employee)}
+                            disabled={inactive}
+                          >
+                            <TrashIcon />
+                            Deactivate
+                          </Button>
+                        </div>
+                      </Td>
+                    </TableRow>
+                  );
+                })}
               </tbody>
-            </table>
-          </div>
+            </Table>
+          </TableContainer>
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-            <p className="text-sm text-gray-600">
-              Total Employees: {pagination.totalEmployees}
-            </p>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setPage((prev) => prev - 1)}
-                disabled={page === 1}
-                className="rounded-lg bg-gray-200 px-4 py-2 text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Previous
-              </button>
-
-              <span className="text-sm text-gray-600">
-                Page {pagination.currentPage} of {pagination.totalPages}
-              </span>
-
-              <button
-                onClick={() => setPage((prev) => prev + 1)}
-                disabled={page >= pagination.totalPages}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Next
-              </button>
-            </div>
-          </div>
-
-          {employees.length === 0 && (
-            <p className="mt-4 text-gray-500">No employees found.</p>
-          )}
-        </>
+          <Pagination
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.totalEmployees}
+            itemLabel="employees"
+            onPageChange={setPage}
+            disabled={loading}
+          />
+        </div>
       )}
+
+      {/* Add / Edit modal */}
+      <Modal
+        open={showForm}
+        onClose={closeForm}
+        size="lg"
+        title={editingEmployee ? "Edit Employee" : "Add New Employee"}
+        subtitle={
+          editingEmployee
+            ? "Email and employee ID cannot be changed."
+            : "Create a login and employee record in one step."
+        }
+        footer={formFooter}
+      >
+        <form id="employee-form" onSubmit={handleSubmit} className="space-y-4">
+          {formError && <Alert type="error" message={formError} />}
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <FormField label="Full Name" htmlFor="emp-name" required>
+              <Input
+                id="emp-name"
+                type="text"
+                placeholder="Full Name"
+                value={formData.name}
+                onChange={handleFieldChange("name")}
+                required
+              />
+            </FormField>
+
+            <FormField label="Email" htmlFor="emp-email" required>
+              <Input
+                id="emp-email"
+                type="email"
+                placeholder="Email"
+                value={formData.email}
+                onChange={handleFieldChange("email")}
+                disabled={!!editingEmployee}
+                required
+              />
+            </FormField>
+
+            {!editingEmployee && (
+              <FormField label="Temporary Password" htmlFor="emp-password" required>
+                <Input
+                  id="emp-password"
+                  type="password"
+                  placeholder="Temporary Password"
+                  value={formData.password}
+                  onChange={handleFieldChange("password")}
+                  required
+                />
+              </FormField>
+            )}
+
+            <FormField label="Employee ID" htmlFor="emp-id" required>
+              <Input
+                id="emp-id"
+                type="text"
+                placeholder="Employee ID (e.g. EMP008)"
+                value={formData.employeeId}
+                onChange={handleFieldChange("employeeId")}
+                disabled={!!editingEmployee}
+                required
+              />
+            </FormField>
+
+            <FormField label="Department" htmlFor="emp-department" required>
+              <Input
+                id="emp-department"
+                type="text"
+                placeholder="Department"
+                value={formData.department}
+                onChange={handleFieldChange("department")}
+                required
+              />
+            </FormField>
+
+            <FormField label="Designation" htmlFor="emp-designation" required>
+              <Input
+                id="emp-designation"
+                type="text"
+                placeholder="Designation"
+                value={formData.designation}
+                onChange={handleFieldChange("designation")}
+                required
+              />
+            </FormField>
+
+            <FormField label="Phone Number" htmlFor="emp-phone" required>
+              <Input
+                id="emp-phone"
+                type="tel"
+                placeholder="Phone Number"
+                value={formData.phone}
+                onChange={handleFieldChange("phone")}
+                required
+              />
+            </FormField>
+
+            <FormField label="Joining Date" htmlFor="emp-joining" required>
+              <Input
+                id="emp-joining"
+                type="date"
+                value={formData.joiningDate}
+                onChange={handleFieldChange("joiningDate")}
+                required
+              />
+            </FormField>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Deactivate confirmation */}
+      <ConfirmModal
+        open={!!employeeToDeactivate}
+        onClose={() => setEmployeeToDeactivate(null)}
+        onConfirm={handleConfirmDeactivate}
+        loading={deactivating}
+        title="Deactivate employee"
+        confirmText="Deactivate"
+        message={`Are you sure you want to deactivate ${
+          employeeToDeactivate?.user?.name || "this employee"
+        }? They will no longer be able to log in, but their historical records will be preserved.`}
+      />
     </div>
   );
 }
+
 export default Employees;
